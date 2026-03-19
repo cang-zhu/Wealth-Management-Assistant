@@ -16,6 +16,10 @@ export abstract class BaseAgent {
         this.searchService = new TavilySearchService();
     }
 
+    public setLLM(llm: LLMProvider) {
+        this.llm = llm;
+    }
+
     setLogger(logger: AILogger) {
         this.logger = logger;
     }

@@ -76,14 +76,47 @@ const AiConfig: React.FC = () => {
   const [isModelModalVisible, setIsModelModalVisible] = useState(false);
   const [currentConfig, setCurrentConfig] = useState<any>(null);
   const [activeProvider, setActiveProvider] = useState<string>('all');
+  
+  // Agent Config State
+  const [agentConfigs, setAgentConfigs] = useState<Record<string, any>>({});
+  const [configuringAgent, setConfiguringAgent] = useState<string | null>(null);
+
+  const AGENTS_LIST = [
+      { id: 'master', name: '总控专家 (Master Agent)', desc: '负责汇总报告与最终打分，需要极强的推理和长文本能力。' },
+      { id: 'macro', name: '宏观环境分析专家', desc: '分析政策与地缘政治风险。' },
+      { id: 'industry', name: '行业与主题专家', desc: '分析板块轮动与集中度风险。' },
+      { id: 'manager', name: '基金经理行为分析专家', desc: '分析风格漂移与换手率。' },
+      { id: 'sentiment', name: '情绪与舆情专家', desc: '分析市场情绪与新闻，速度优先。' },
+      { id: 'critic', name: '反向审查专家', desc: '负责挑刺与逻辑审查，需要极强的推理能力。' },
+  ];
 
   useEffect(() => {
     if (user) {
       fetchUserRole();
       fetchRiskProfile();
       fetchModelConfig();
+      fetchAgentConfigs();
     }
   }, [user]);
+
+  const fetchAgentConfigs = async () => {
+      try {
+          const { data, error } = await supabase
+              .from('user_agent_configs')
+              .select('*')
+              .eq('user_id', user?.id);
+          
+          if (data) {
+              const configsMap: Record<string, any> = {};
+              data.forEach(item => {
+                  configsMap[item.agent_type] = item;
+              });
+              setAgentConfigs(configsMap);
+          }
+      } catch (err) {
+          console.log("Failed to fetch agent configs", err);
+      }
+  };
 
   const fetchUserRole = async () => {
     const { data } = await supabase.from('users').select('role').eq('id', user?.id).single();
@@ -169,42 +202,74 @@ const AiConfig: React.FC = () => {
               updatedAt: new Date().toISOString()
           };
 
-          // Check if record exists
-          const { data: existing } = await supabase
-              .from('user_model_configs')
-              .select('id')
-              .eq('user_id', user?.id)
-              .eq('model_type', 'custom_api')
-              .single();
+          if (configuringAgent) {
+              // Save to user_agent_configs for specific agent
+              const existingAgentConfig = agentConfigs[configuringAgent];
+              let error;
 
-          let error;
-          
-          if (existing) {
-              const { error: updateError } = await supabase
-                  .from('user_model_configs')
-                  .update({ 
-                      api_config: newConfig,
-                      is_active: true
-                  })
-                  .eq('id', existing.id);
-              error = updateError;
+              if (existingAgentConfig) {
+                  const { error: updateError } = await supabase
+                      .from('user_agent_configs')
+                      .update({ 
+                          workflow_config: newConfig,
+                          is_active: true
+                      })
+                      .eq('id', existingAgentConfig.id);
+                  error = updateError;
+              } else {
+                  const { error: insertError } = await supabase
+                      .from('user_agent_configs')
+                      .insert({
+                          user_id: user?.id,
+                          agent_type: configuringAgent,
+                          workflow_config: newConfig,
+                          is_active: true
+                      });
+                  error = insertError;
+              }
+
+              if (error) throw error;
+              message.success(`已成功为 ${AGENTS_LIST.find(a => a.id === configuringAgent)?.name} 配置模型`);
+              fetchAgentConfigs(); // Refresh
           } else {
-              const { error: insertError } = await supabase
+              // Save to user_model_configs (Global)
+              const { data: existing } = await supabase
                   .from('user_model_configs')
-                  .insert({
-                      user_id: user?.id,
-                      model_type: 'custom_api',
-                      api_config: newConfig,
-                      is_active: true
-                  });
-              error = insertError;
+                  .select('id')
+                  .eq('user_id', user?.id)
+                  .eq('model_type', 'custom_api')
+                  .single();
+
+              let error;
+              
+              if (existing) {
+                  const { error: updateError } = await supabase
+                      .from('user_model_configs')
+                      .update({ 
+                          api_config: newConfig,
+                          is_active: true
+                      })
+                      .eq('id', existing.id);
+                  error = updateError;
+              } else {
+                  const { error: insertError } = await supabase
+                      .from('user_model_configs')
+                      .insert({
+                          user_id: user?.id,
+                          model_type: 'custom_api',
+                          api_config: newConfig,
+                          is_active: true
+                      });
+                  error = insertError;
+              }
+
+              if (error) throw error;
+              message.success(`已成功配置全局模型: ${selectedModel.name}`);
+              setCurrentConfig(newConfig);
           }
 
-          if (error) throw error;
-
-          message.success(`已成功配置模型: ${selectedModel.name}`);
-          setCurrentConfig(newConfig);
           setIsModelModalVisible(false);
+          setConfiguringAgent(null);
       } catch (error: any) {
           message.error('保存模型配置失败: ' + error.message);
       } finally {
@@ -474,12 +539,73 @@ const AiConfig: React.FC = () => {
         </TabPane>
         
         {userRole === 'advanced_ii' || userRole === 'admin' ? (
-            <TabPane tab="Agent 工作流" key="3">
+            <TabPane tab="Agent 工作流配置" key="3">
                 <Card>
-                    <Title level={4}>智能 Agent 配置</Title>
-                    <Paragraph>配置基于 LangChain 的智能 Agent 工作流，支持多步骤推理和工具调用。</Paragraph>
-                    <div className="h-64 bg-gray-50 flex items-center justify-center border border-dashed rounded">
-                        <Text type="secondary">可视化工作流编辑器 (开发中)</Text>
+                    <div className="flex justify-between items-center mb-6">
+                        <div>
+                            <Title level={4} style={{ marginBottom: 0 }}>多智能体模型分配</Title>
+                            <Paragraph type="secondary" className="mt-1">
+                                为每个专家 Agent 指定专门的语言模型。若未配置，将默认使用全局模型或系统预设配置。
+                            </Paragraph>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+                        {AGENTS_LIST.map(agent => {
+                            const agentConfig = agentConfigs[agent.id]?.workflow_config;
+                            const isConfigured = !!agentConfig;
+
+                            return (
+                                <Card 
+                                    key={agent.id} 
+                                    size="small" 
+                                    className={`border ${isConfigured ? 'border-purple-300 bg-purple-50' : 'border-gray-200'}`}
+                                    actions={[
+                                        <Button 
+                                            type="link" 
+                                            onClick={() => {
+                                                setConfiguringAgent(agent.id);
+                                                setIsModelModalVisible(true);
+                                                // Reset API form when opening for a new agent without config
+                                                if (!isConfigured) {
+                                                    apiForm.resetFields();
+                                                    setSelectedModel(null);
+                                                }
+                                            }}
+                                        >
+                                            {isConfigured ? '修改模型' : '配置专属模型'}
+                                        </Button>
+                                    ]}
+                                >
+                                    <Card.Meta
+                                        avatar={
+                                            <Avatar style={{ backgroundColor: isConfigured ? '#722ed1' : '#bfbfbf' }} icon={<RobotOutlined />} />
+                                        }
+                                        title={
+                                            <div className="flex justify-between items-center">
+                                                <span>{agent.name}</span>
+                                                {isConfigured && <Tag color="purple">已配置</Tag>}
+                                            </div>
+                                        }
+                                        description={
+                                            <div className="mt-2 h-20">
+                                                <div className="text-xs text-gray-500 mb-2">{agent.desc}</div>
+                                                {isConfigured ? (
+                                                    <div className="bg-white p-2 rounded text-xs border border-purple-100 flex items-center gap-2">
+                                                        <Avatar size={16} src={PRESET_MODELS.find(p => p.name === agentConfig.provider)?.icon} />
+                                                        <span className="font-semibold text-purple-700">{agentConfig.modelName}</span>
+                                                    </div>
+                                                ) : (
+                                                    <div className="text-xs text-gray-400 italic flex items-center h-8">
+                                                        使用默认模型配置
+                                                    </div>
+                                                )}
+                                            </div>
+                                        }
+                                    />
+                                </Card>
+                            );
+                        })}
                     </div>
                 </Card>
             </TabPane>

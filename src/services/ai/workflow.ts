@@ -3,6 +3,7 @@ import { supabase } from '../../supabase/client'; // Adjust path as needed
 import { ContextBuilder } from './contextBuilder';
 import { MarketDataFetcher } from './marketDataFetcher';
 import { AILogger } from './aiLogger';
+import { getLLM } from './llmProvider';
 
 export class RiskAnalysisWorkflow {
     // Agents instantiated without logger initially
@@ -16,6 +17,48 @@ export class RiskAnalysisWorkflow {
     // Main entry point
     async runWorkflow(userId: string, userTier: string = 'free') {
         console.log(`Starting Risk Workflow for User: ${userId} (Tier: ${userTier})`);
+
+        // --- NEW: Fetch Per-Agent Custom Configurations ---
+        if (userTier === 'premium_ii' || userTier === 'admin') {
+            try {
+                const { data: agentConfigs } = await supabase
+                    .from('user_agent_configs')
+                    .select('*')
+                    .eq('user_id', userId);
+                
+                if (agentConfigs && agentConfigs.length > 0) {
+                    console.log(`Found ${agentConfigs.length} custom agent configurations.`);
+                    agentConfigs.forEach(config => {
+                        const workflowConfig = config.workflow_config;
+                        if (!workflowConfig) return;
+
+                        switch (config.agent_type) {
+                            case 'macro':
+                                this.macroAgent.setLLM(getLLM('Macro Economist', workflowConfig));
+                                break;
+                            case 'industry':
+                                this.industryAgent.setLLM(getLLM('Industry Analyst', workflowConfig));
+                                break;
+                            case 'manager':
+                                this.managerAgent.setLLM(getLLM('Manager Profiler', workflowConfig));
+                                break;
+                            case 'sentiment':
+                                this.sentimentAgent.setLLM(getLLM('Sentiment Analyst', workflowConfig));
+                                break;
+                            case 'critic':
+                                this.criticAgent.setLLM(getLLM('Critic', workflowConfig));
+                                break;
+                            case 'master':
+                                this.masterAgent.setLLM(getLLM('Chief Risk Officer', workflowConfig));
+                                break;
+                        }
+                    });
+                }
+            } catch (err) {
+                console.error("Failed to load custom agent configs, falling back to defaults", err);
+            }
+        }
+        // ---------------------------------------------------
 
         // Initialize Logger for this run
         const reportDate = new Date().toISOString().split('T')[0];

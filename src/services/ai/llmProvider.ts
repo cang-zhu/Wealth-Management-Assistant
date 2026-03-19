@@ -12,11 +12,12 @@ export interface LLMProvider {
 export class QwenLLMProvider implements LLMProvider {
     private apiKey: string;
     private model: string;
-    private baseUrl: string = 'https://dashscope.aliyuncs.com/compatible-mode/v1'; // Correct OpenAI compatible endpoint for Qwen
+    private baseUrl: string;
 
-    constructor(apiKey: string, model: string = 'qwen-turbo') {
+    constructor(apiKey: string, model: string = 'qwen-turbo', baseUrl: string = 'https://dashscope.aliyuncs.com/compatible-mode/v1') {
         this.apiKey = apiKey;
         this.model = model;
+        this.baseUrl = baseUrl;
     }
 
     async generateText(prompt: string, systemPrompt?: string): Promise<LLMResponse> {
@@ -112,7 +113,16 @@ export class MockLLMProvider implements LLMProvider {
 }
 
 // Factory to get specific Qwen provider based on role
-export const getLLM = (role: string) => {
+export const getLLM = (role: string, customConfig?: any) => {
+    // If user provided a custom config for this specific agent (from DB)
+    if (customConfig && customConfig.apiKey && customConfig.model) {
+        console.log(`[LLM Factory] Using custom config for ${role}: ${customConfig.provider} - ${customConfig.model}`);
+        
+        // Handle different providers (OpenAI compatible vs DashScope compatible)
+        // Most providers use OpenAI standard API format now
+        return new QwenLLMProvider(customConfig.apiKey, customConfig.model, customConfig.baseUrl);
+    }
+
     // Map roles to specific keys and models
     switch (role) {
         case 'Macro Economist':
