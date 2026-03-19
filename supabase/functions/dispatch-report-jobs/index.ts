@@ -28,6 +28,22 @@ serve(async (req) => {
     
     // Calculate current Beijing Time
     const beijingTime = new Date(now.getTime() + 8 * 60 * 60 * 1000);
+    
+    // Check if today is a weekend (Saturday = 6, Sunday = 0)
+    // We want to skip report generation on weekends (non-trading days)
+    const dayOfWeek = beijingTime.getUTCDay();
+    if (dayOfWeek === 0 || dayOfWeek === 6) {
+        console.log(`[Dispatcher] Skipping report generation: Today is weekend (Day ${dayOfWeek} Beijing Time).`);
+        return new Response(
+            JSON.stringify({ 
+                success: true, 
+                message: 'Skipped: Non-trading day (weekend)',
+                timestamp: now.toISOString()
+            }),
+            { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+    }
+
     const currentHour = beijingTime.getUTCHours();
     const currentMinute = beijingTime.getUTCMinutes();
     

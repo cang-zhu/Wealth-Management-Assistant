@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
-import { Card, Form, Input, Select, Button, Slider, Typography, message, Alert, Tabs, Radio, Tooltip, Switch, Modal } from 'antd';
-import { InfoCircleOutlined, RobotOutlined, CloseOutlined } from '@ant-design/icons';
+import { Card, Form, Input, Select, Button, Slider, Typography, message, Alert, Tabs, Radio, Tooltip, Modal, Row, Col, Tag, Avatar, Badge } from 'antd';
+import { InfoCircleOutlined, RobotOutlined, CloseOutlined, PlusOutlined, CheckCircleFilled } from '@ant-design/icons';
 import { supabase } from '../supabase/client';
 import { useAuthStore } from '../store/authStore';
 
@@ -9,21 +9,79 @@ const { Title, Text, Paragraph } = Typography;
 const { TabPane } = Tabs;
 const { Option } = Select;
 
+// 预设模型配置数据
+const PRESET_MODELS = [
+  {
+    provider: 'Aliyun',
+    name: '阿里云 (通义千问)',
+    icon: 'https://img.alicdn.com/imgextra/i4/O1CN01c26iB51dyR3uNGQcE_!!6000000003805-2-tps-120-120.png',
+    models: [
+      { id: 'qwen-turbo', name: 'Qwen Turbo', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', tags: ['性价比'] },
+      { id: 'qwen-plus', name: 'Qwen Plus', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', tags: ['均衡'] },
+      { id: 'qwen-max', name: 'Qwen Max', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', tags: ['最强'] },
+    ]
+  },
+  {
+    provider: 'DeepSeek',
+    name: 'DeepSeek',
+    icon: 'https://chat.deepseek.com/favicon.ico',
+    models: [
+      { id: 'deepseek-chat', name: 'DeepSeek Chat', baseUrl: 'https://api.deepseek.com/v1', tags: ['通用'] },
+      { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner', baseUrl: 'https://api.deepseek.com/v1', tags: ['推理'] },
+    ]
+  },
+  {
+    provider: 'OpenAI',
+    name: 'OpenAI',
+    icon: 'https://openai.com/favicon.ico',
+    models: [
+      { id: 'gpt-3.5-turbo', name: 'GPT-3.5 Turbo', baseUrl: 'https://api.openai.com/v1', tags: ['快速'] },
+      { id: 'gpt-4', name: 'GPT-4', baseUrl: 'https://api.openai.com/v1', tags: ['经典'] },
+      { id: 'gpt-4-turbo', name: 'GPT-4 Turbo', baseUrl: 'https://api.openai.com/v1', tags: ['最新'] },
+    ]
+  },
+  {
+    provider: 'Zhipu',
+    name: '智谱AI (GLM)',
+    icon: 'https://chatglm.cn/img/icons/favicon-32x32.png',
+    models: [
+      { id: 'glm-4', name: 'GLM-4', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', tags: ['国产'] },
+      { id: 'glm-4-flash', name: 'GLM-4 Flash', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', tags: ['免费/高速'] },
+    ]
+  },
+  {
+    provider: 'Volcengine',
+    name: '火山引擎 (豆包)',
+    icon: 'https://www.volcengine.com/favicon.ico',
+    models: [
+      { id: 'doubao-pro', name: 'Doubao Pro', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', tags: ['字节跳动'] },
+    ]
+  }
+];
+
 const AiConfig: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [userRole, setUserRole] = useState<string>('normal');
   const [form] = Form.useForm();
+  const [apiForm] = Form.useForm();
   const { user } = useAuthStore();
   const [isAiModalVisible, setIsAiModalVisible] = useState(false);
   const [aiQuestion, setAiQuestion] = useState('');
   const [aiAnswer, setAiAnswer] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [excludedFactors, setExcludedFactors] = useState<string[]>([]);
+  
+  // Model Config State
+  const [selectedModel, setSelectedModel] = useState<any>(null);
+  const [isModelModalVisible, setIsModelModalVisible] = useState(false);
+  const [currentConfig, setCurrentConfig] = useState<any>(null);
+  const [activeProvider, setActiveProvider] = useState<string>('all');
 
   useEffect(() => {
     if (user) {
       fetchUserRole();
       fetchRiskProfile();
+      fetchModelConfig();
     }
   }, [user]);
 
@@ -45,6 +103,23 @@ const AiConfig: React.FC = () => {
       }
   };
 
+  const fetchModelConfig = async () => {
+      try {
+          const { data, error } = await supabase
+              .from('user_model_configs')
+              .select('*')
+              .eq('user_id', user?.id)
+              .eq('model_type', 'custom_api')
+              .single();
+          
+          if (data && data.api_config) {
+              setCurrentConfig(data.api_config);
+          }
+      } catch (err) {
+          console.log("No existing model config found");
+      }
+  };
+
   const onFinish = async (values: any) => {
     setLoading(true);
     try {
@@ -61,6 +136,80 @@ const AiConfig: React.FC = () => {
     } finally {
         setLoading(false);
     }
+  };
+
+  const handleModelSelect = (model: any, provider: any) => {
+      setSelectedModel({ ...model, providerName: provider.name, providerIcon: provider.icon });
+      // 如果当前已经配置了该模型，回填 Key
+      if (currentConfig && currentConfig.model === model.id) {
+          apiForm.setFieldsValue({ 
+              apiKey: currentConfig.apiKey,
+              baseUrl: currentConfig.baseUrl || model.baseUrl 
+          });
+      } else {
+          apiForm.setFieldsValue({ 
+              apiKey: '',
+              baseUrl: model.baseUrl 
+          });
+      }
+      setIsModelModalVisible(true);
+  };
+
+  const handleSaveModelConfig = async () => {
+      try {
+          const values = await apiForm.validateFields();
+          setLoading(true);
+          
+          const newConfig = {
+              provider: selectedModel.providerName,
+              model: selectedModel.id,
+              modelName: selectedModel.name,
+              apiKey: values.apiKey,
+              baseUrl: values.baseUrl,
+              updatedAt: new Date().toISOString()
+          };
+
+          // Check if record exists
+          const { data: existing } = await supabase
+              .from('user_model_configs')
+              .select('id')
+              .eq('user_id', user?.id)
+              .eq('model_type', 'custom_api')
+              .single();
+
+          let error;
+          
+          if (existing) {
+              const { error: updateError } = await supabase
+                  .from('user_model_configs')
+                  .update({ 
+                      api_config: newConfig,
+                      is_active: true
+                  })
+                  .eq('id', existing.id);
+              error = updateError;
+          } else {
+              const { error: insertError } = await supabase
+                  .from('user_model_configs')
+                  .insert({
+                      user_id: user?.id,
+                      model_type: 'custom_api',
+                      api_config: newConfig,
+                      is_active: true
+                  });
+              error = insertError;
+          }
+
+          if (error) throw error;
+
+          message.success(`已成功配置模型: ${selectedModel.name}`);
+          setCurrentConfig(newConfig);
+          setIsModelModalVisible(false);
+      } catch (error: any) {
+          message.error('保存模型配置失败: ' + error.message);
+      } finally {
+          setLoading(false);
+      }
   };
 
   const toggleExclusion = (name: string) => {
@@ -143,7 +292,84 @@ const AiConfig: React.FC = () => {
     <div className="p-6">
       <Title level={3} className="mb-6">AI 模型配置</Title>
 
-      <Tabs defaultActiveKey="1">
+      <Tabs defaultActiveKey="2">
+        <TabPane tab="模型选择" key="2">
+            <div className="mb-6">
+                <div className="flex items-center gap-2 mb-4 overflow-x-auto pb-2">
+                    <Button 
+                        type={activeProvider === 'all' ? 'primary' : 'default'} 
+                        onClick={() => setActiveProvider('all')}
+                        shape="round"
+                    >
+                        全部
+                    </Button>
+                    {PRESET_MODELS.map(provider => (
+                        <Button
+                            key={provider.provider}
+                            type={activeProvider === provider.provider ? 'primary' : 'default'}
+                            onClick={() => setActiveProvider(provider.provider)}
+                            shape="round"
+                            icon={provider.icon ? <Avatar src={provider.icon} size={16} /> : null}
+                        >
+                            {provider.name}
+                        </Button>
+                    ))}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    {PRESET_MODELS
+                        .filter(p => activeProvider === 'all' || p.provider === activeProvider)
+                        .flatMap(provider => 
+                            provider.models.map(model => ({ ...model, provider }))
+                        )
+                        .map((item) => {
+                            const isSelected = currentConfig?.model === item.id;
+                            return (
+                                <Card 
+                                    key={item.id}
+                                    hoverable
+                                    className={`cursor-pointer transition-all ${isSelected ? 'border-blue-500 bg-blue-50' : 'hover:border-blue-300'}`}
+                                    onClick={() => handleModelSelect(item, item.provider)}
+                                >
+                                    <div className="flex justify-between items-start mb-3">
+                                        <div className="flex items-center gap-2">
+                                            <Avatar shape="square" src={item.provider.icon} />
+                                            <div>
+                                                <div className="font-medium">{item.name}</div>
+                                                <div className="text-xs text-gray-500">{item.provider.name}</div>
+                                            </div>
+                                        </div>
+                                        {isSelected && <CheckCircleFilled className="text-blue-500 text-xl" />}
+                                    </div>
+                                    <div className="flex flex-wrap gap-1 mt-2">
+                                        {item.tags?.map(tag => (
+                                            <Tag key={tag} color="blue" className="mr-0 text-xs">{tag}</Tag>
+                                        ))}
+                                    </div>
+                                </Card>
+                            );
+                        })
+                    }
+                </div>
+            </div>
+            
+            {/* 当前配置展示 */}
+            {currentConfig && (
+                <Alert
+                    message="当前生效模型"
+                    description={
+                        <div className="flex items-center gap-2 mt-1">
+                            <Text strong>{currentConfig.provider} - {currentConfig.modelName}</Text>
+                            <Tag color="green">已激活</Tag>
+                        </div>
+                    }
+                    type="success"
+                    showIcon
+                    className="mb-4"
+                />
+            )}
+        </TabPane>
+
         <TabPane tab="风险画像配置" key="1">
             <Card className="max-w-3xl">
                 <Form
@@ -247,27 +473,6 @@ const AiConfig: React.FC = () => {
             </Card>
         </TabPane>
         
-        <TabPane tab="API 集成" key="2">
-            <Card className="max-w-2xl">
-                <Form layout="vertical">
-                    <Title level={4}>自定义模型 API</Title>
-                    <Paragraph type="secondary">配置您的私有模型 API，系统将通过该接口获取更深度的分析结果。</Paragraph>
-                    
-                    <Form.Item label="API Endpoint URL" name="api_url">
-                        <Input placeholder="https://api.example.com/v1/analyze" />
-                    </Form.Item>
-                    
-                    <Form.Item label="API Key" name="api_key">
-                        <Input.Password placeholder="sk-..." />
-                    </Form.Item>
-
-                    <Form.Item>
-                        <Button type="primary">验证并保存</Button>
-                    </Form.Item>
-                </Form>
-            </Card>
-        </TabPane>
-
         {userRole === 'advanced_ii' || userRole === 'admin' ? (
             <TabPane tab="Agent 工作流" key="3">
                 <Card>
@@ -312,6 +517,39 @@ const AiConfig: React.FC = () => {
                 icon={<RobotOutlined />}
               />
           )}
+      </Modal>
+
+      {/* 模型配置弹窗 */}
+      <Modal
+          title={`配置 ${selectedModel?.name || ''}`}
+          open={isModelModalVisible}
+          onCancel={() => setIsModelModalVisible(false)}
+          onOk={handleSaveModelConfig}
+          okText="确认配置"
+          confirmLoading={loading}
+      >
+          <Form form={apiForm} layout="vertical">
+              <div className="flex items-center gap-3 mb-6 p-4 bg-gray-50 rounded">
+                  <Avatar shape="square" src={selectedModel?.providerIcon} size={48} />
+                  <div>
+                      <div className="font-bold text-lg">{selectedModel?.name}</div>
+                      <div className="text-gray-500">{selectedModel?.providerName}</div>
+                  </div>
+              </div>
+
+              <Form.Item label="API Endpoint (Base URL)" name="baseUrl" tooltip="默认为官方地址，通常无需修改">
+                  <Input readOnly className="bg-gray-100 text-gray-500" />
+              </Form.Item>
+              
+              <Form.Item 
+                  label="API Key" 
+                  name="apiKey" 
+                  rules={[{ required: true, message: '请输入 API Key' }]}
+                  tooltip="您的密钥仅加密存储于您自己的账户中"
+              >
+                  <Input.Password placeholder={`请输入 ${selectedModel?.providerName} API Key`} />
+              </Form.Item>
+          </Form>
       </Modal>
     </div>
   );
